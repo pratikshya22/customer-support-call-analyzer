@@ -1,0 +1,14 @@
+{
+  "aspects": [
+    "network_quality",
+    "billing_payment",
+    "agent_service",
+    "wait_resolution",
+    "product_plan"
+  ],
+  "polarity": [
+    "negative",
+    "neutral",
+    "positive"
+  ]
+}

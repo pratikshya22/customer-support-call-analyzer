@@ -1,0 +1,50 @@
+# End-to-end Call Conversation Analyzer pipeline
+# Install alongside the diarization requirements:
+#   pip install -r requirements.txt -r requirements-pipeline.txt
+
+# --- Core (shared with diarization eval) ------------------------------------
+pyannote.audio==4.0.7
+pyannote.core>=6.0.1
+pyannote.metrics>=4.1
+pyannote.database>=6.1.1
+numpy>=2.2.2,<3
+torch>=2.8.0
+torchaudio>=2.8.0
+soundfile>=0.12.1
+librosa>=0.10.1
+pandas>=2.2.3
+
+# --- ASR (IndicConformer) ---------------------------------------------------
+transformers>=4.44.0
+accelerate>=0.33.0
+onnxruntime>=1.17.0
+
+# --- Sentiment & Risk (transformers pipelines) ------------------------------
+# Uses nlptown/bert-base-multilingual-uncased-sentiment (multilingual, Nepali-English)
+# and facebook/bart-large-mnli (zero-shot risk classification)
+
+# --- Summarization ----------------------------------------------------------
+# facebook/bart-large-cnn loaded on demand
+
+# --- API (webhook / file upload) --------------------------------------------
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9
+pydantic>=2.8.0
+pyyaml>=6.0.1
+
+# --- Utilities --------------------------------------------------------------
+tqdm>=4.66.0
+
+# --- Dashboard (Objective 5) ------------------------------------------------
+streamlit>=1.38.0
+
+# --- Fine-tuning notebooks (PEFT, datasets, metrics) ----------------------
+peft>=0.12.0
+datasets>=3.0.0
+evaluate>=0.4.2
+sentencepiece>=0.2.0
+
+# --- Evaluation metrics (Objective 4) ---------------------------------------
+jiwer>=3.0.4
+rouge-score>=0.1.2

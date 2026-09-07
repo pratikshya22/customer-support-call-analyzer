@@ -1,0 +1,43 @@
+# Dependencies for pyannote_community1_diarization_eval.ipynb
+#
+# On Kaggle, do NOT install this file directly: the notebook's setup cells
+# resolve torch, torchcodec and numpy against whatever the Kaggle image already
+# provides, which this static file cannot do. Use it for a local/venv install,
+# or as the version record for your report.
+#
+# Read the notes below before changing any pin.
+
+# --- Core ------------------------------------------------------------------
+# 4.x is required for the community-1 pipeline; 4.0.7 is what the notebook pins.
+pyannote.audio==4.0.7
+
+# Pulled in by pyannote.audio, listed explicitly because the notebook uses them
+# directly for scoring and for reading reference annotations.
+pyannote.core>=6.0.1
+pyannote.metrics>=4.1
+pyannote.database>=6.1.1
+
+# --- NumPy -----------------------------------------------------------------
+# pyannote.core needs >=2.0 and pyannote.metrics needs >=2.2.2, so NumPy 1.x is
+# not an option. The upper bound is deliberately loose here; on Kaggle the
+# notebook narrows it to the newest release that the pre-installed packages
+# (numba above all) also accept.
+numpy>=2.2.2,<3
+
+# --- torch stack -----------------------------------------------------------
+# torchcodec is ABI-bound to a specific torch release. A mismatch does not raise
+# a clean error: importing it aborts the process with std::bad_alloc. Keep these
+# two lines in step, using the pairing from the torchcodec support matrix:
+#     torch 2.8 -> torchcodec 0.7      torch 2.10  -> torchcodec 0.10
+#     torch 2.9 -> torchcodec 0.9      torch 2.11+ -> torchcodec >=0.12
+torch>=2.8.0
+torchaudio>=2.8.0
+torchcodec==0.7.*   # <-- valid for torch 2.8.x only; change with torch
+
+# --- Audio I/O and reporting ----------------------------------------------
+# The notebook decodes audio with soundfile and feeds the pipeline in-memory
+# tensors, which avoids needing torchcodec/FFmpeg for file reading at all.
+soundfile>=0.12.1
+librosa>=0.10.1     # fallback decoder only
+pandas>=2.2.3
+matplotlib>=3.10.0

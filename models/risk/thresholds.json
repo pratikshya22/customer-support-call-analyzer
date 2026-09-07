@@ -1,0 +1,8 @@
+{
+  "abusive_language": 0.2,
+  "escalation": 0.2,
+  "fraud_suspicion": 0.2,
+  "nepali_keywords": 0.7500000000000002,
+  "payment_dispute": 0.2,
+  "policy_violation": 0.2
+}

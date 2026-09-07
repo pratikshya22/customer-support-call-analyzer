@@ -1,0 +1,97 @@
+# Python / venv
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.ipynb_checkpoints/
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Secrets / credentials
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+secrets.*
+credentials.*
+inject_token.py
+
+# Hugging Face / tokens / API keys
+.huggingface/
+hf_token*
+*token*
+token.txt
+HUGGINGFACE*
+*_api_key*
+*apikey*
+
+# Pipeline outputs (customer call PII — never push)
+outputs/
+
+# Audio recordings
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.ogg
+*.aac
+*.wma
+
+# Large model weights / checkpoints
+*.nemo
+*.ckpt
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.onnx
+*.h5
+*.pkl
+*.pickle
+*.joblib
+
+# Fine-tune run artifacts (large)
+finetune_runs/
+
+# Generated report figures / assets
+docs/report_assets/
+
+# Large local datasets (audio + call records)
+dataset/
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE / editor / local AI tooling
+.idea/
+.vscode/
+.cursor/
+.cursorrules
+AGENTS.md
+*.swp
+*.swo
+
+# Archives / bulk dumps
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.rar
+
+# Word/PDF report templates & submissions (not source code)
+*.docx
+*.pdf
