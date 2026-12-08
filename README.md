@@ -1,8 +1,4 @@
 # AI-Based Call Conversation Analyzer
-
-**CMP6200 / DIG6200 — Individual Undergraduate Project (Final Year Project)**  
-**Author:** Pratikshya Karki (`23189637`) · **Supervisor:** Rupak Koirala · **Institution:** Birmingham City University / Sunway
-
 ---
 
 ## What the Project Does
