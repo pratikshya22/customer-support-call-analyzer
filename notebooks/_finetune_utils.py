@@ -143,15 +143,6 @@ def pseudo_sentiment_label(text: str) -> str:
     return "neutral"
 
 
-def risk_multihot(text: str, categories: dict) -> dict[str, int]:
-    lower = text.lower()
-    labels = {}
-    for cat, spec in categories.items():
-        hit = any(p.lower() in lower for p in spec.get("patterns", []))
-        labels[cat] = int(hit)
-    return labels
-
-
 def extractive_summary(text: str, max_sentences: int = 4) -> str:
     parts = re.split(r"[.!?\u0964\u0965]+", text)
     parts = [p.strip() for p in parts if p.strip()]

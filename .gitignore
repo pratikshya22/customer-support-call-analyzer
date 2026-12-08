@@ -16,6 +16,7 @@ build/
 .ruff_cache/
 .coverage
 htmlcov/
+*.log
 
 # Secrets / credentials
 .env
@@ -24,6 +25,7 @@ htmlcov/
 *.key
 *.p12
 *.pfx
+*.conf
 secrets.*
 credentials.*
 inject_token.py
@@ -37,8 +39,20 @@ HUGGINGFACE*
 *_api_key*
 *apikey*
 
-# Pipeline outputs (customer call PII — never push)
+# Pipeline outputs, datasets & real customer call PII (never push)
 outputs/
+data/
+dataset/
+ground_truth/
+json _gt/
+csr_community1_eval/
+transcription.txt
+models/call_manner/real_call_integrated.json
+convert_into_rttm.py
+convert_rttm_eaf.py
+*.csv
+*.jsonl
+*.xpynb
 
 # Audio recordings
 *.wav
@@ -49,7 +63,7 @@ outputs/
 *.aac
 *.wma
 
-# Large model weights / checkpoints
+# Large model weights / checkpoints / large tokenizer dumps
 *.nemo
 *.ckpt
 *.pt
@@ -61,15 +75,15 @@ outputs/
 *.pkl
 *.pickle
 *.joblib
+models/**/tokenizer.json
+models/**/spiece.model
+models/**/sentencepiece.bpe.model
 
 # Fine-tune run artifacts (large)
 finetune_runs/
 
 # Generated report figures / assets
 docs/report_assets/
-
-# Large local datasets (audio + call records)
-dataset/
 
 # OS junk
 .DS_Store

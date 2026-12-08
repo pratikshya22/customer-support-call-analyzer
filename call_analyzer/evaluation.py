@@ -11,7 +11,6 @@ from typing import Any
 
 from call_analyzer.data_discovery import GroundTruthBundle, find_ground_truth
 from call_analyzer.models import CallAnalysisReport, SpeakerTurn
-from call_analyzer.risk import _apply_rules, _load_rules
 
 logger = logging.getLogger(__name__)
 
@@ -90,19 +89,29 @@ def evaluate_report(
         metrics.notes.append("No reference RTTM — DER skipped.")
 
     if gt.reference_transcript and report.summary:
-        ref_summary = _reference_summary_from_transcript(gt.reference_transcript)
+        ref_summary = (gt.reference_summary or "").strip() or _reference_summary_from_transcript(
+            gt.reference_transcript
+        )
         rouge = _compute_rouge(ref_summary, report.summary)
         metrics.rouge1 = rouge.get("rouge1")
         metrics.rouge2 = rouge.get("rouge2")
         metrics.rougeL = rouge.get("rougeL")
         metrics.details["reference_summary_preview"] = ref_summary[:200]
+        if not (gt.reference_summary or "").strip():
+            metrics.notes.append(
+                "ROUGE uses extractive transcript proxy (no dedicated summary reference)."
+            )
     else:
         metrics.notes.append("ROUGE skipped — missing reference transcript or summary.")
 
     if gt.reference_segments and report.turns:
-        rules = _load_rules(risk_rules_path)
-        metrics.risk_macro_f1 = _compute_risk_f1(report, gt.reference_segments, rules)
         metrics.sentiment_macro_f1 = _compute_sentiment_f1(report, gt.reference_segments)
+        # Whole-call LLM risk has no category GT — skip legacy risk macro-F1
+        metrics.risk_macro_f1 = None
+        metrics.details["overall_risk_level"] = report.overall_risk_level.value
+        metrics.notes.append(
+            "Risk macro-F1 skipped — risk is LLM whole-call high/medium/low (no category GT)."
+        )
     else:
         metrics.notes.append("F1 metrics skipped — cannot align reference segments.")
 
@@ -121,10 +130,9 @@ def _infer_stem(report: CallAnalysisReport) -> str:
 
 
 def _normalize_text(text: str) -> str:
-    text = text.lower().strip()
-    text = re.sub(r"[^\w\s]", " ", text, flags=re.UNICODE)
-    text = re.sub(r"\s+", " ", text)
-    return text.strip()
+    from call_analyzer.asr_style import normalize_for_wer
+
+    return normalize_for_wer(text)
 
 
 def _compute_wer(reference: str, hypothesis: str) -> float:
@@ -253,27 +261,9 @@ def _rouge_simple(reference: str, hypothesis: str) -> dict[str, float]:
     return {"rouge1": f1, "rouge2": f1 * 0.8, "rougeL": f1 * 0.9}
 
 
-def _compute_risk_f1(report: CallAnalysisReport, ref_segments: list[dict], rules: dict) -> float:
-    """Macro-F1 for risk categories using rule-based labels on reference text as ground truth."""
-    ref_text = " ".join(s.get("text", "") for s in ref_segments)
-    ref_flags = _apply_rules(ref_text, rules)
-    ref_categories = {f.category for f in ref_flags}
-
-    hyp_categories = {f.category for f in report.risk_flags}
-    all_categories = sorted(ref_categories | hyp_categories)
-    if not all_categories:
-        return 1.0
-
-    f1_scores = []
-    for cat in all_categories:
-        tp = int(cat in ref_categories and cat in hyp_categories)
-        fp = int(cat not in ref_categories and cat in hyp_categories)
-        fn = int(cat in ref_categories and cat not in hyp_categories)
-        prec = tp / (tp + fp) if (tp + fp) else 0.0
-        rec = tp / (tp + fn) if (tp + fn) else 0.0
-        f1 = 2 * prec * rec / (prec + rec) if (prec + rec) else 0.0
-        f1_scores.append(f1)
-    return sum(f1_scores) / len(f1_scores)
+def _compute_risk_f1(report: CallAnalysisReport, ref_segments: list[dict], rules: dict) -> float | None:
+    """Deprecated: legacy category F1 removed with rule/model risk. Always None."""
+    return None
 
 
 def _compute_sentiment_f1(report: CallAnalysisReport, ref_segments: list[dict]) -> float:

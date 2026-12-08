@@ -23,7 +23,7 @@ class PipelineConfig:
     target_channels: int = 1
     normalize_peak: float = 0.95
     vad_threshold: float = 0.5
-    noise_reduction: bool = True
+    noise_reduction: bool = False
 
     # Diarization (resolved from model registry; kept for CLI overrides)
     diarization_pipeline_id: str | None = None
@@ -32,36 +32,31 @@ class PipelineConfig:
     max_speakers: int | None = None
     hf_token: str | None = None
 
-    # Transcription (IndicConformer — Nepali decoder only)
+    # Transcription (Bodhan Indic-Transcribe-core only; lang=ne)
     whisper_model: str | None = None  # resolved ASR checkpoint / HF id
     whisper_language: str | None = "ne"  # locked to Nepali; other codes are ignored
     whisper_task: str = "transcribe"
     whisper_initial_prompt: str = (
-        "Customer service call in Nepali. "
-        "Agent and customer discussing billing, internet, support, payment."
+        "नेपाली ग्राहक सेवा कल। एजेन्ट र ग्राहकबीचको कुराकानी। "
+        "बिलिङ, इन्टरनेट, फाइबर, प्याकेज, रिचार्ज, भुक्तानी, गुनासो, टिकट, "
+        "WifiNepal, NTC, Ncell, billing, internet, package, payment, complaint."
     )
 
     # Sentiment
     sentiment_model: str | None = None
     sentiment_context_turns: int = 1
 
-    # Risk
+    # Risk (whole-call LLM — Gemini)
     risk_model: str | None = None
-    risk_zero_shot_labels: list[str] = field(
-        default_factory=lambda: [
-            "customer complaint or escalation",
-            "abusive or insulting language",
-            "payment dispute or refund request",
-            "policy violation or compliance issue",
-            "neutral conversation",
-        ]
-    )
+    risk_llm_model: str = "gemini-2.5-flash"
+    risk_zero_shot_labels: list[str] = field(default_factory=list)
     risk_model_threshold: float = 0.55
 
-    # Summarization
+    # Summarization (fine-tuned mBART-large-50, ne_NP). Generation uses the
+    # checkpoint's generation_config when those fields are set.
     summarization_model: str | None = None
-    summary_max_length: int = 200
-    summary_min_length: int = 40
+    summary_max_length: int = 136
+    summary_min_length: int = 33
 
     # Runtime
     device: str | None = None
@@ -73,8 +68,7 @@ class PipelineConfig:
 
     def __post_init__(self) -> None:
         self.output_dir = Path(self.output_dir)
-        if self.risk_rules_path is None:
-            self.risk_rules_path = Path(__file__).parent.parent / "config" / "risk_rules.yaml"
+        self.risk_rules_path = None  # legacy YAML rules removed; risk is LLM whole-call
         if self.models_config_path is None:
             self.models_config_path = Path(__file__).parent.parent / "config" / "models.yaml"
         if self.hf_token is None:
@@ -84,7 +78,7 @@ class PipelineConfig:
 
         self.model_registry = load_model_registry(self.models_config_path)
         self._apply_model_registry()
-        # Baseline IndicConformer always uses the Nepali tokenizer/language mask.
+        # Nepali ASR always uses language code `ne`.
         self.whisper_language = "ne"
 
     def _apply_model_registry(self) -> None:
@@ -104,6 +98,9 @@ class PipelineConfig:
         resolved = self.model_registry.resolve("risk")
         if self.risk_model is None:
             self.risk_model = resolved.path
+        # Prefer registry baseline id as Gemini model name when configured
+        if resolved.baseline and not resolved.baseline.startswith(("facebook/", "./", "models/")):
+            self.risk_llm_model = resolved.baseline
 
         resolved = self.model_registry.resolve("summarization")
         if self.summarization_model is None:

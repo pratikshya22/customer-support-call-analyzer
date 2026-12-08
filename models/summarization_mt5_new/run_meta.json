@@ -1,0 +1,19 @@
+{
+  "base_model": "google/mt5-base",
+  "prefix": "summarize: ",
+  "max_source": 512,
+  "max_target": 128,
+  "epochs": 5,
+  "lr": 0.0002,
+  "n_train": 4456,
+  "n_val": 247,
+  "n_test": 247,
+  "test_metrics": {
+    "test_loss": 0.03348521888256073,
+    "test_rouge1": 97.52,
+    "test_rouge2": 96.53,
+    "test_rougeL": 97.52,
+    "test_gen_len": 98.39676113360323
+  },
+  "notes": "Fine-tuned google/mt5-base on Nepali customer-support call summaries"
+}

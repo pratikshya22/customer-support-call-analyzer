@@ -1,0 +1,15 @@
+{
+  "base_model": "facebook/mbart-large-50",
+  "language": "ne_NP",
+  "n_test": 250,
+  "generation_seconds": 134,
+  "test_metrics": {
+    "rouge1": 77.22,
+    "rouge2": 65.91,
+    "rougeL": 73.24,
+    "id_number_recall": 99.03,
+    "pred_words": 45.6,
+    "ref_words": 46.8
+  },
+  "metric_notes": "ROUGE F1 x 100 with a whitespace tokenizer so Devanagari is not dropped. id_number_recall is the share of reference numbers and IDs that appear in the prediction. pred_words and ref_words are mean whitespace word counts."
+}

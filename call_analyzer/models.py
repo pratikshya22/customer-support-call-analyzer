@@ -37,7 +37,7 @@ class RiskFlag:
     level: RiskLevel
     trigger: str
     description: str
-    source: str  # "rule" or "model"
+    source: str  # "llm" (whole-call)
     confidence: float = 1.0
 
     def to_dict(self) -> dict[str, Any]:
@@ -128,14 +128,9 @@ class CallAnalysisReport:
     duration: float
     turns: list[SpeakerTurn]
     summary: str
-    overall_sentiment: SentimentLabel
     overall_risk_level: RiskLevel
     risk_flags: list[RiskFlag]
     speaker_stats: list[SpeakerStats]
-    call_outcome: str = "information_only"
-    outcome_confidence: float = 0.0
-    outcome_evidence: list[str] = field(default_factory=list)
-    coaching_recommendations: list[str] = field(default_factory=list)
     evaluation: dict[str, Any] | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
@@ -146,13 +141,8 @@ class CallAnalysisReport:
             "duration": round(self.duration, 3),
             "turns": [t.to_dict() for t in self.turns],
             "summary": self.summary,
-            "overall_sentiment": self.overall_sentiment.value,
             "overall_risk_level": self.overall_risk_level.value,
             "priority": self.overall_risk_level.priority,
-            "call_outcome": self.call_outcome,
-            "outcome_confidence": round(self.outcome_confidence, 4),
-            "outcome_evidence": self.outcome_evidence,
-            "coaching_recommendations": self.coaching_recommendations,
             "risk_flags": [r.to_dict() for r in self.risk_flags],
             "speaker_stats": [s.to_dict() for s in self.speaker_stats],
             "evaluation": self.evaluation,

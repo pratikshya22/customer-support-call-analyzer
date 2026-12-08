@@ -1,191 +1,88 @@
-# Customer Support Call Analyzer
+# AI-Based Call Conversation Analyzer
 
-AI-based pipeline for analyzing **Nepali / code-switched customer-support call recordings**.  
-Sunway University FYP (CMP6200) — automated transcription, speaker separation, sentiment & risk insights, and a manager-facing dashboard.
-
-This repository is the **end-to-end application**, not only diarization. Speaker diarization (pyannote) is one stage inside a larger analysis system.
+**CMP6200 / DIG6200 — Individual Undergraduate Project (Final Year Project)**  
+**Author:** Pratikshya Karki (`23189637`) · **Supervisor:** Rupak Koirala · **Institution:** Birmingham City University / Sunway
 
 ---
 
-## What the project does
+## What the Project Does
 
-Given a call audio file (`.wav` / similar), the system:
+Contact centres typically audit only a small fraction (~2–5%) of recorded calls manually, leaving unresolved complaints, weak call handling, and recurring service faults unseen. In Nepal, recorded customer-support calls are particularly challenging to review because speakers mix Nepali and English (code-switching) over noisy telephone lines, and calls rarely have transcripts or summaries.
 
-1. Loads and preprocesses audio (mono, 16 kHz)
-2. Separates speakers (agent vs customer)
-3. Transcribes speech (Nepali-focused ASR)
-4. Scores turn-level and aspect-based sentiment
-5. Flags operational **risk** signals (escalation, unresolved issue, policy risk, etc.)
-6. Produces a short conversation **summary** and call **outcome**
-7. Optionally evaluates against ground truth (DER / WER-style metrics where labels exist)
-8. Surfaces everything in a **Streamlit dashboard** (or CLI / JSON report)
+This project is a **local-first, decision-support prototype** that turns a single recorded customer-service call into a structured review report for a human supervisor. Given an uploaded audio recording, the system:
 
-**Goal for the final application:** help team leads review support quality without listening to every call — upload or pick a recording, get a unified report, and act on coaching / risk cues.
+1. **Separates speakers** across the timeline (diarization) and segments speech around natural pauses.
+2. **Transcribes** each segment into Nepali script.
+3. **Extracts service aspects** discussed in the conversation and classifies each aspect's **sentiment polarity** (`positive`, `negative`, or `neutral`).
+4. **Assigns an inspectable call-level risk level** (`low`, `medium`, or `high`) based on negative service aspects raised by the customer.
+5. **Generates a concise Nepali summary paragraph** capturing the issue, agent response, and outcome.
+6. **Presents everything in a unified Streamlit dashboard** (and JSON/HTML report) alongside optional reference-based evaluation metrics.
 
----
-
-## Project objectives
-
-| # | Objective | How it is delivered |
-| --- | --- | --- |
-| 1 | Automated call transcription & analysis | `CallAnalyzerPipeline.analyze()` — multi-stage orchestration |
-| 2 | Nepali / code-switched transcription & summarisation | IndicConformer / Whisper ASR + summarization module |
-| 3 | Unified report (diarization + sentiment + outcome) | HTML/JSON `CallAnalysisReport` + dashboard report view |
-| 4 | Evaluation (DER, transcription / summarization / F1) | `call_analyzer/evaluation.py` vs labelled references when available |
-| 5 | User-friendly interface for managers | Streamlit `dashboard/app.py` |
+> **Design Principle:** The system is built as a **human-in-the-loop decision-support tool**, not an automated system for judging or penalizing support staff. Every aspect label and risk level is displayed directly beside the source transcript turn so a supervisor can inspect and verify it.
 
 ---
 
-## Final application design
+## How the Project Was Approached
+
+### 1. Modular Pipeline Architecture
+
+Rather than using a single end-to-end black-box model—which would hide where errors originate—the system was structured as a **sequential, single-direction modular pipeline**. Each stage consumes a well-defined input and produces a structured output, allowing individual stages to be tested, replaced, and diagnosed independently.
+
+Because the demonstration target was an **8 GB RAM CPU-only machine** (with training performed on GPU), the orchestrator explicitly unloads speech and sentiment weights from memory before loading the summarization model.
 
 ```
-┌─────────────────────┐
-│  Streamlit UI       │  ← primary product surface
-│  (dashboard/app.py) │
-└──────────┬──────────┘
-           │
-           ▼
-┌─────────────────────┐     optional CLI: run_pipeline.py
-│  CallAnalyzerPipeline│
-│  (orchestrator.py)  │
-└──────────┬──────────┘
-           │
-     ┌─────┴──────────────────────────────────────────┐
-     ▼         ▼          ▼         ▼         ▼       ▼
- Preprocess  Diarize   Transcribe  Sentiment  Risk  Summary
- (audio)   (pyannote) (IndicASR)  (+ ABSA)  (hybrid) (NL)
-     │         │          │         │         │       │
-     └─────────┴──────────┴─────────┴─────────┴───────┘
-                          │
-                          ▼
-              Unified report (JSON / HTML)
-              + optional evaluation metrics
+Recorded Audio File
+  │
+  ▼
+Preprocessing ──► Speaker Diarization ──► Nepali ASR Transcription
+  │                                              │
+  │                      ┌───────────────────────┴───────────────────────┐
+  │                      ▼                                               ▼
+  │         Aspect-Based Sentiment (ABSA)                    Nepali Summarization
+  │         (Span Tagging → Polarity Scoring)                (Fine-tuned mBART-50)
+  │                      │                                               │
+  │                      ▼                                               │
+  │            Rule-Based Risk Level                                     │
+  │         (Customer Negative Aspect Count)                             │
+  │                      └───────────────────────┬───────────────────────┘
+  │                                              ▼
+  └────────────────────────────────────► Unified Report & Supervisor Dashboard
 ```
 
-### User flow (final app)
+### 2. Stage-by-Stage Methodology & Design Choices
 
-1. Open the dashboard → **Analyze Call**
-2. Upload a recording or select one from the project dataset
-3. Run the pipeline (GPU recommended)
-4. Review the **Unified Report**: speakers, transcript, sentiment, risks, summary, outcome
-5. Use **Agent Coaching** / history views for follow-up review
-6. (Optional) Compare against ground truth on the **Evaluation** page
-
-### Interfaces
-
-| Interface | Entry point | Role |
-| --- | --- | --- |
-| **Dashboard** (recommended) | `streamlit run dashboard/app.py` | End-user / demo application |
-| **CLI** | `python run_pipeline.py path/to/call.wav` | Batch / scripting |
-| **Windows helper** | `dashboard\run_dashboard.bat` | One-click local launch |
-
-Reports are written under `outputs/<call_id>/` (transcript, JSON, HTML). That folder is **gitignored** (may contain sensitive call content).
+- **Audio Preprocessing:** Recordings are converted to mono at 16 kHz, peak-normalized, gated against an opening noise-floor estimate, and analyzed with energy-based voice activity detection (VAD) without stripping samples needed by diarization.
+- **Speaker Diarization & Pause Rule:** Built on `pyannote/speaker-diarization-community-1`, keeping the pretrained speaker embedding and VBx clustering stack while **fine-tuning only the segmentation network** on ~100 annotated provider call recordings. A signal-level pause rule then joins same-speaker gaps under `0.15 s`, splits long turns on pauses `≥ 0.35 s`, and discards fragments under `0.25 s` so transcripts match natural conversational turns.
+- **Nepali / Code-Switched Transcription:** Uses `bodhan-ai/indic-transcribe-core` locked to Nepali (`ne`) to decode each pause-level segment. Whisper was trialed during development but produced unusable Nepali text on noisy telephone recordings, so Indic-Transcribe-core was selected as the fixed recogniser.
+- **Aspect-Based Sentiment Analysis (ABSA):** Uses two sequential `Sakonii/distilbert-base-nepali` encoders:
+  1. **Aspect Span Extraction** (`O` / `B-ASP` / `I-ASP` sequence tagging) trained on hand-corrected customer-support sentences, paired with whole-word boundary enforcement and a greeting/filler denylist.
+  2. **Aspect Polarity Classification** (`positive` / `negative` / `neutral`) trained with class-weighted loss; predictions with confidence below `0.55` default to `neutral` to avoid over-scoring factual service statements.
+- **Transparent Risk Detection:** Instead of an opaque risk classifier without ground-truth risk labels, risk is computed by an inspectable rule over **customer-attributed negative aspects**: `≥ 5` is **High**, `3–4` is **Medium**, and `≤ 2` is **Low**. This acts as a triage prompt to listen rather than an automated judgement.
+- **Nepali Summarization:** A fine-tuned `facebook/mbart-large-50` model (with decoder language forced to `ne_NP`) generates a single Nepali summary paragraph from the full transcript after speech models are released from memory.
 
 ---
 
-## Pipeline stages
+## Evaluation & Findings
 
-| Stage | Module | Role in the product |
-| --- | --- | --- |
-| 1. Audio input | `call_analyzer/audio_input.py` | Accept call recording |
-| 2. Pre-processing | `preprocessing.py` | Mono / resample / normalize for models |
-| 3. Diarization | `diarization.py` | Who spoke when (pyannote pipeline) |
-| 4. Transcription | `transcription.py` | What was said (IndicConformer / Whisper) |
-| 5. Sentiment | `sentiment.py` | Turn polarity + aspect-based sentiment (ABSA) |
-| 6. Risk | `risk.py` | Hybrid rules + classifier for escalation / unresolved issues |
-| 7. Summarization | `summarization.py` | Compact call narrative |
-| 8. Outcome | `outcome.py` | High-level call result for managers |
-| 9. Evaluation | `evaluation.py` | Metrics when references exist |
-| Report | `output.py` | JSON / HTML packaging |
+To avoid relying solely on synthetic or held-out development scores, the pipeline was evaluated on **15 real Nepali customer-service calls** manually annotated across all four layers (diarization RTTM, transcript, aspect spans/polarities, and reference summary):
 
-Model defaults and fine-tuned paths are configured in `config/models.yaml`.
+| Stage | Metric | Mean Score (15 Real Calls) |
+|---|---|---|
+| **Diarization** | DER (strict, `0 s` collar) | `27%` |
+| **Diarization** | DER (lenient, `0.25 s` collar) | `23%` |
+| **Transcription** | Word Error Rate (WER) | `38%` |
+| **Aspect Extraction** | Exact-Match Span F1 | `0.75` |
+| **Aspect Polarity** | Macro-F1 (`positive` / `negative` / `neutral`) | `0.85` |
+| **Summarization** | ROUGE-1 / ROUGE-2 / ROUGE-L | `77.22` / `65.91` / `73.24` |
 
----
-
-## Tech stack (defaults)
-
-| Capability | Baseline / approach |
-| --- | --- |
-| Diarization | `pyannote/speaker-diarization-community-1` (local fine-tune optional → `models/diarization/`) |
-| ASR | AI4Bharat IndicConformer (Nepali) and/or Whisper |
-| Sentiment | Multilingual / Nepali checkpoints; ABSA under `models/sentiment/absa/` |
-| Risk | Zero-shot or fine-tuned multi-label classifier + rule layer |
-| Summarization | Seq2seq / template-assisted Nepali-capable models |
-| UI | Streamlit |
-
-Hugging Face access is required for some pyannote weights — set `HF_TOKEN` (never commit tokens).
+- **Latency:** Average processing time was `26.9 s` per call on GPU versus `15.0 min` on an 8 GB CPU-only machine (where speech recognition dominates runtime).
+- **User Acceptance Testing (`n = 8` independent testers):**
+  - `8 / 8` understood the call from the generated summary without assistance.
+  - Mean Likert ratings (1–5): **Usefulness `4.3`**, **Ease of following `4.1`**, **Transcript clarity `3.5`**, and **Reliance on transcript without audio `3.1`** — confirming that while the dashboard and summaries are effective for triage, the `38%` telephone WER makes audio playback essential for verification.
 
 ---
 
-## Repository layout
+## Privacy, Scope & Limitations
 
-```
-call_analyzer/          # Core pipeline package
-dashboard/              # Streamlit final application
-config/                 # Model registry & risk rules
-notebooks/              # Training / experiment notebooks (ASR, ABSA, risk, …)
-models/                 # Small configs / light artifacts (weights gitignored)
-scripts/                # Utilities (e.g. ABSA span correction)
-run_pipeline.py         # CLI entry
-requirements.txt
-requirements-pipeline.txt
-PIPELINE_README.md      # Extra pipeline notes
-```
-
----
-
-## Quick start
-
-```bash
-# 1. Environment
-python -m venv .venv
-# Windows:
-.venv\Scripts\activate
-pip install -r requirements.txt -r requirements-pipeline.txt
-
-# 2. Secrets (local only — never commit)
-set HF_TOKEN=hf_your_token_here
-
-# 3. Launch the application
-streamlit run dashboard/app.py
-```
-
-CLI example:
-
-```bash
-python run_pipeline.py path/to/call.wav --output-dir ./outputs --json
-```
-
----
-
-## Training & experiments
-
-Fine-tuning / research notebooks live under `notebooks/`, including:
-
-- Diarization adaptation (pyannote)
-- IndicConformer / Whisper ASR
-- Aspect-based sentiment (Nepali ABSA)
-- Risk detection
-- Summarization
-
-See `notebooks/README_FINETUNE.md` for the fine-tune workflow.
-
-Detailed pyannote evaluation / fine-tune methodology (DER protocols, Kaggle traps, split strategy) that previously filled this README is still useful for the **diarization experiment track**; use the dedicated diarization notebooks and notes in that workflow when reproducing DER numbers. The product path above is what the **final application** runs.
-
----
-
-## Privacy & secrets
-
-- Do **not** commit Hugging Face tokens, `.env` files, or API keys (covered by `.gitignore`).
-- Do **not** publish real customer call audio or `outputs/` reports with PII.
-- Prefer sample / anonymized audio for demos.
-
----
-
-## Academic context
-
-**Project:** AI-Based Call Conversation Analyzer  
-**Programme:** Sunway University — Final Year Project (CMP6200)  
-**Student:** Pratikshya Karki  
-
-For deeper module-level notes, see `PIPELINE_README.md`.
+- **Privacy & Datasets Omitted:** Real provider call recordings, customer phone numbers, agent identifiers, transcripts, and training/evaluation datasets are **excluded** from this repository for data protection and privacy reasons.
+- **Known Limitations:** Telephone noise, overlapping speech, and Nepali–English code-switching contribute to a `38%` ASR WER, which caps downstream aspect and summary accuracy; the 15-call field test used a single annotator; and risk detection is a heuristic triage count without labelled risk ground truth.

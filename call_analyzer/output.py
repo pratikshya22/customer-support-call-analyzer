@@ -67,8 +67,16 @@ def _format_transcript_text(turns: list[SpeakerTurn]) -> str:
             continue
         ts = f"[{turn.start:6.1f}s - {turn.end:6.1f}s]"
         risk_tag = f" ⚠ {len(turn.risks)} risk(s)" if turn.risks else ""
-        lines.append(f"{ts} {turn.speaker_id} ({turn.sentiment.value}){risk_tag}")
+        lines.append(f"{ts} {turn.speaker_id}{risk_tag}")
         lines.append(f"  {turn.text.strip()}")
+        if turn.aspects:
+            aspect_bits = [
+                f"{name}={info.get('label', '')}"
+                for name, info in turn.aspects.items()
+                if isinstance(info, dict)
+            ]
+            if aspect_bits:
+                lines.append("  aspects: " + "; ".join(aspect_bits))
         lines.append("")
     return "\n".join(lines)
 
@@ -96,17 +104,25 @@ def _render_html(report: CallAnalysisReport) -> str:
                 f'<span class="badge risk">{r.category}</span>' for r in turn.risks
             )
             risks_html = f'<div class="risks">{badges}</div>'
+        aspect_html = ""
+        if turn.aspects:
+            chips = []
+            for name, info in turn.aspects.items():
+                label = info.get("label", "") if isinstance(info, dict) else str(info)
+                color = sentiment_color.get(str(label), "#64748b")
+                chips.append(
+                    f'<span class="sentiment" style="color:{color}">{_escape(str(name))}: {_escape(str(label))}</span>'
+                )
+            aspect_html = f'<div class="turn-header">{"".join(chips)}</div>'
         turn_rows.append(
             f"""
             <div class="turn">
               <div class="turn-header">
                 <span class="speaker">{turn.speaker_id}</span>
                 <span class="time">{turn.start:.1f}s – {turn.end:.1f}s</span>
-                <span class="sentiment" style="color:{sentiment_color.get(turn.sentiment.value, '#64748b')}">
-                  {turn.sentiment.value}
-                </span>
               </div>
               <p class="text">{_escape(turn.text)}</p>
+              {aspect_html}
               {risks_html}
             </div>"""
         )
@@ -115,9 +131,9 @@ def _render_html(report: CallAnalysisReport) -> str:
     for flag in report.risk_flags:
         risk_items += f"""
         <li>
-          <strong>{flag.category}</strong> ({flag.level.value})
+          <strong>{flag.level.value.upper()}</strong>
           — {flag.description}
-          <em>[{flag.source}: {_escape(flag.trigger)}]</em>
+          <em>[{flag.source}]</em>
         </li>"""
 
     speaker_rows = ""
@@ -127,13 +143,8 @@ def _render_html(report: CallAnalysisReport) -> str:
           <td>{s.speaker_id}</td>
           <td>{s.turn_count}</td>
           <td>{s.total_duration:.1f}s</td>
-          <td>{s.dominant_sentiment}</td>
           <td>{s.risk_count}</td>
         </tr>"""
-
-    coaching_items = ""
-    for tip in report.coaching_recommendations:
-        coaching_items += f"<li>{_escape(tip)}</li>"
 
     eval_html = ""
     if report.evaluation and report.evaluation.get("available"):
@@ -150,7 +161,7 @@ def _render_html(report: CallAnalysisReport) -> str:
       <tr><td>ROUGE-2</td><td>{_fmt_score(ev.get('rouge2'))}</td></tr>
       <tr><td>ROUGE-L</td><td>{_fmt_score(ev.get('rougeL'))}</td></tr>
       <tr><td>Sentiment macro-F1</td><td>{_fmt_score(ev.get('sentiment_macro_f1'))}</td></tr>
-      <tr><td>Risk macro-F1</td><td>{_fmt_score(ev.get('risk_macro_f1'))}</td></tr>
+      <tr><td>Overall risk (LLM)</td><td>{report.overall_risk_level.value}</td></tr>
     </tbody>
   </table>"""
 
@@ -187,10 +198,6 @@ def _render_html(report: CallAnalysisReport) -> str:
 
   <div class="metrics">
     <div class="metric">
-      <strong style="color:{sentiment_color.get(report.overall_sentiment.value)}">{report.overall_sentiment.value.title()}</strong>
-      Overall Sentiment
-    </div>
-    <div class="metric">
       <strong style="color:{risk_color.get(report.overall_risk_level.value)}">{report.overall_risk_level.value.title()}</strong>
       Risk Level
     </div>
@@ -200,33 +207,21 @@ def _render_html(report: CallAnalysisReport) -> str:
     </div>
     <div class="metric">
       <strong>{len(report.risk_flags)}</strong>
-      Risk Flags
-    </div>
-    <div class="metric">
-      <strong style="color:#3b82f6">{report.call_outcome.replace('_', ' ').title()}</strong>
-      Call Outcome
+      Risk Notes
     </div>
   </div>
 
   <h2>Summary</h2>
   <div class="summary-box">{_escape(report.summary).replace(chr(10), "<br>")}</div>
 
-  <h2>Call Outcome</h2>
-  <p><strong>{report.call_outcome.replace('_', ' ').title()}</strong>
-     (confidence: {report.outcome_confidence:.0%})</p>
-  <ul>{"".join(f"<li>{_escape(e)}</li>" for e in report.outcome_evidence) or "<li>No specific evidence</li>"}</ul>
-
-  <h2>Coaching Recommendations</h2>
-  <ul>{coaching_items or "<li>No coaching flags</li>"}</ul>
-
   <h2>Speaker Statistics</h2>
   <table>
-    <thead><tr><th>Speaker</th><th>Turns</th><th>Duration</th><th>Sentiment</th><th>Risks</th></tr></thead>
+    <thead><tr><th>Speaker</th><th>Turns</th><th>Duration</th><th>Risks</th></tr></thead>
     <tbody>{speaker_rows}</tbody>
   </table>
 
-  <h2>Risk Flags</h2>
-  <ul>{risk_items or "<li>No risks detected</li>"}</ul>
+  <h2>Overall Risk (LLM)</h2>
+  <ul>{risk_items or "<li>No risk assessment</li>"}</ul>
 
   <h2>Turn-by-Turn Transcript</h2>
   {"".join(turn_rows)}

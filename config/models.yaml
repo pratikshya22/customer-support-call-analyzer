@@ -1,22 +1,22 @@
 models:
   diarization:
-    description: Speaker diarization (pyannote pipeline)
+    description: Fine-tuned pyannote speaker diarization (community-1 + local segmentation)
     finetuned_path: ./models/diarization
     baseline: pyannote/speaker-diarization-community-1
   transcription:
-    description: Pretrained IndicConformer ASR; Nepali decoder only (language code ne)
+    description: Bodhan Indic-Transcribe-core (Nepali ne, native script)
     finetuned_path: null
-    baseline: ai4bharat/indic-conformer-600m-multilingual
+    baseline: bodhan-ai/indic-transcribe-core
   sentiment:
-    description: Turn-level + aspect-based sentiment (ABSA at models/sentiment/absa)
-    finetuned_path: ./models/sentiment/nepberta
+    description: Fine-tuned Nepali manner ABSA (role, aspect span, angry/disappointed/sad/happy/neutral)
+    finetuned_path: ./models/sentiment
     baseline: nlptown/bert-base-multilingual-uncased-sentiment
   risk:
-    description: Risk detection (zero-shot or fine-tuned classifier)
-    finetuned_path: ./models/risk
-    baseline: facebook/bart-large-mnli
+    description: Customer negative-aspect count (5+ high, 3-4 medium, under 3 low)
+    finetuned_path: null
+    baseline: gemini-2.5-flash
   summarization:
-    description: Conversation summarization
-    finetuned_path: ./models/summarization
-    baseline: facebook/bart-large-cnn
+    description: "Fine-tuned mBART-large-50 Nepali call summarizer"
+    finetuned_path: ./models/summarization_mbart_large_50
+    baseline: facebook/mbart-large-50
 require_finetuned: false

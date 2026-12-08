@@ -1,0 +1,95 @@
+{
+  "extraction": {
+    "val": {
+      "span_precision": 0.7674,
+      "span_recall": 0.8605,
+      "span_f1": 0.7674,
+      "filler_sentences": 4,
+      "filler_left_empty": 4
+    },
+    "test": {
+      "span_precision": 0.7558,
+      "span_recall": 0.8488,
+      "span_f1": 0.7519,
+      "filler_sentences": 4,
+      "filler_left_empty": 4
+    },
+    "history": [
+      {
+        "epoch": 1,
+        "train_loss": 0.6452,
+        "val_loss": 0.3064
+      },
+      {
+        "epoch": 2,
+        "train_loss": 0.2642,
+        "val_loss": 0.1517
+      },
+      {
+        "epoch": 3,
+        "train_loss": 0.1501,
+        "val_loss": 0.1251
+      },
+      {
+        "epoch": 4,
+        "train_loss": 0.0895,
+        "val_loss": 0.1571
+      },
+      {
+        "epoch": 5,
+        "train_loss": 0.0751,
+        "val_loss": 0.1017
+      },
+      {
+        "epoch": 6,
+        "train_loss": 0.0655,
+        "val_loss": 0.2248
+      }
+    ]
+  },
+  "sentiment": {
+    "val": {
+      "accuracy": 0.7436,
+      "macro_f1": 0.7436,
+      "support": 39
+    },
+    "test": {
+      "accuracy": 0.85,
+      "macro_f1": 0.8523,
+      "support": 40
+    },
+    "train_class_counts": {
+      "0": 62,
+      "1": 61,
+      "2": 62
+    },
+    "history": [
+      {
+        "epoch": 1,
+        "train_loss": 1.0057,
+        "val_loss": 0.7954
+      },
+      {
+        "epoch": 2,
+        "train_loss": 0.677,
+        "val_loss": 0.5713
+      },
+      {
+        "epoch": 3,
+        "train_loss": 0.4229,
+        "val_loss": 0.4736
+      },
+      {
+        "epoch": 4,
+        "train_loss": 0.212,
+        "val_loss": 0.5066
+      },
+      {
+        "epoch": 5,
+        "train_loss": 0.0763,
+        "val_loss": 0.5281
+      }
+    ]
+  },
+  "base_model": "Sakonii/distilbert-base-nepali"
+}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+import numpy as np
 import soundfile as sf
 import torch
 import torchaudio
@@ -18,6 +19,16 @@ from call_analyzer.models import DiarizationSegment, PreprocessedAudio
 logger = logging.getLogger(__name__)
 
 _pipeline_cache: dict[str, Pipeline] = {}
+
+# Join only abutting cuts of the same speaker. A real pause stays a new segment.
+_STITCH_GAP = 0.15
+# Silence at least this long inside a segment starts a new pause-wise turn.
+_PAUSE_SECONDS = 0.35
+
+
+def release_diarization() -> None:
+    """Drop the cached diarization pipeline so later stages can use the memory."""
+    _pipeline_cache.clear()
 
 
 class DiarizationError(RuntimeError):
@@ -60,7 +71,11 @@ def diarize(preprocessed: PreprocessedAudio, config: PipelineConfig, call_id: st
         pass  # Already an Annotation
 
     segments = _annotation_to_segments(diarization)
-    segments = _merge_adjacent_same_speaker(segments, gap=0.3)
+    # Speaker ids come from the community-1 embedding and clustering.
+    # Only the same embedding cluster is stitched, and only across a tiny gap.
+    segments = _merge_adjacent_same_speaker(segments, gap=_STITCH_GAP)
+    audio = waveform_dict["waveform"].squeeze().detach().cpu().numpy()
+    segments = _split_on_pauses(segments, audio, int(waveform_dict["sample_rate"]))
 
     if config.keep_intermediate:
         _write_rttm(segments, config.intermediate_dir(call_id) / "diarization.rttm", call_id)
@@ -90,6 +105,7 @@ def _get_pipeline(config: PipelineConfig, model_path: str) -> Pipeline:
     pipeline = Pipeline.from_pretrained(load_path, token=config.hf_token)
     if pipeline is None:
         raise DiarizationError(f"Could not load diarization pipeline from {load_path}")
+    _require_finetuned_segmentation(pipeline, load_path)
     if hasattr(pipeline, "legacy"):
         pipeline.legacy = True  # return Annotation, not DiarizeOutput
     pipeline.segmentation_batch_size = 8 if config.device != "cuda" else 32
@@ -118,6 +134,47 @@ def _load_for_pipeline(path: Path, target_sr: int) -> dict:
         waveform = torchaudio.functional.resample(waveform, sr, target_sr)
         sr = target_sr
     return {"waveform": waveform, "sample_rate": sr}
+
+
+def _require_finetuned_segmentation(pipeline: Pipeline, load_path: str) -> None:
+    """Speech regions come from the fine-tuned segmentation checkpoint.
+
+    Speaker identity stays with the community-1 embedding. Each resulting
+    speaker region is one Nepali transcription turn.
+    """
+    import yaml
+
+    config_path = Path(load_path)
+    if config_path.is_dir():
+        config_path = config_path / "config.yaml"
+    raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    params = raw.get("pipeline", {}).get("params", {})
+    segmentation = str(params.get("segmentation") or "")
+    embedding = params.get("embedding") or {}
+    embedding_name = ""
+    if isinstance(embedding, dict):
+        embedding_name = str(embedding.get("checkpoint") or "")
+    else:
+        embedding_name = str(embedding)
+    ckpt = Path(segmentation)
+    if ckpt.name != "segmentation-finetuned.ckpt" or not ckpt.is_file():
+        raise DiarizationError(
+            "Diarization must use models/diarization/segmentation-finetuned.ckpt. "
+            f"Config points at {segmentation or load_path}."
+        )
+    if "speaker-diarization-community-1" not in embedding_name:
+        raise DiarizationError(
+            "Speaker turns must use the community-1 speaker embedding. "
+            f"Config embedding is {embedding_name or 'missing'}."
+        )
+    if hasattr(pipeline, "embedding_exclude_overlap"):
+        pipeline.embedding_exclude_overlap = True
+    logger.info(
+        "Diarization locked: segmentation=%s embedding=%s overlap_excluded=%s",
+        ckpt.name,
+        embedding_name,
+        getattr(pipeline, "embedding_exclude_overlap", True),
+    )
 
 
 def _annotation_to_segments(annotation: Annotation) -> list[DiarizationSegment]:
@@ -149,6 +206,64 @@ def _merge_adjacent_same_speaker(
         else:
             merged.append(seg)
     return merged
+
+
+def _split_on_pauses(
+    segments: list[DiarizationSegment],
+    audio: np.ndarray,
+    sample_rate: int,
+) -> list[DiarizationSegment]:
+    """Break a speaker region wherever the waveform itself goes quiet."""
+    split: list[DiarizationSegment] = []
+    for seg in segments:
+        for start, end in _pause_bounds(audio, sample_rate, seg.start, seg.end):
+            split.append(DiarizationSegment(seg.speaker_id, start, end))
+    return split
+
+
+def _pause_bounds(
+    audio: np.ndarray,
+    sample_rate: int,
+    start: float,
+    end: float,
+) -> list[tuple[float, float]]:
+    start_sample = max(0, int(start * sample_rate))
+    end_sample = min(len(audio), int(end * sample_rate))
+    clip = audio[start_sample:end_sample]
+    if len(clip) < int(0.4 * sample_rate):
+        return [(start, end)]
+
+    hop = max(1, int(0.01 * sample_rate))
+    frame = max(hop, int(0.02 * sample_rate))
+    energies = [
+        float(np.sqrt(np.mean(clip[i : i + frame] ** 2) + 1e-12))
+        for i in range(0, max(1, len(clip) - frame), hop)
+    ]
+    if not energies:
+        return [(start, end)]
+    level = np.asarray(energies)
+    threshold = max(0.008, float(np.median(level)) * 0.35)
+    speech = level > threshold
+
+    cuts = [0.0]
+    index = 0
+    while index < len(speech):
+        if speech[index]:
+            index += 1
+            continue
+        stop = index
+        while stop < len(speech) and not speech[stop]:
+            stop += 1
+        if (stop - index) * 0.01 >= _PAUSE_SECONDS:
+            cuts.append(((index + stop) / 2) * 0.01)
+        index = stop
+    cuts.append(end - start)
+
+    bounds: list[tuple[float, float]] = []
+    for left, right in zip(cuts, cuts[1:]):
+        if right - left >= 0.25:
+            bounds.append((round(start + left, 3), round(start + right, 3)))
+    return bounds or [(start, end)]
 
 
 def _speaker_count(segments: list[DiarizationSegment]) -> int:

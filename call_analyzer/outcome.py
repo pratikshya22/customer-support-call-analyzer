@@ -34,24 +34,29 @@ OUTCOME_RULES: dict[CallOutcome, list[str]] = {
     CallOutcome.ESCALATED: [
         "speak to manager", "talk to supervisor", "escalate", "manager sanga",
         "supervisor", "timro manager", "higher authority",
+        "म्यानेजर", "सुपरभाइजर", "माथि", "एस्केलेट",
     ],
     CallOutcome.COMPLAINT: [
         "complaint", "complain", "gunaso", "report you", "consumer court",
         "formal complaint", "register complaint",
+        "गुनासो", "उजुरी", "शिकायत",
     ],
     CallOutcome.CALLBACK_REQUIRED: [
         "call you back", "callback", "call back", "phono garne", "pachhi phone",
         "follow up", "follow-up", "contact you later",
+        "कल ब्याक", "फोन गर्ने", "पछि फोन", "फलो अप", "फेरि कल",
     ],
     CallOutcome.RESOLVED: [
         "thank you", "dhanyabad", "dhanyabaad", "problem solved", "solved",
         "fixed", "thik cha", "resolved", "helpful", "appreciate",
         "samasya hal", "hal bhayo",
+        "धन्यवाद", "ठिक छ", "ठिक भयो", "सुलझ्यो", "समाधान भयो", "काम भयो",
     ],
     CallOutcome.UNRESOLVED: [
         "still not working", "still waiting", "not fixed", "problem remains",
         "same issue", "kaam garena", "hudaina", "satisfied nai", "not satisfied",
         "dissatisfied", "frustrated",
+        "काम गर्दैन", "हुँदैन", "अझै", "सन्तुष्ट छैन", "समस्या छ",
     ],
 }
 
@@ -59,7 +64,7 @@ OUTCOME_RULES: dict[CallOutcome, list[str]] = {
 def detect_call_outcome(
     turns: list[SpeakerTurn],
     risk_flags: list[RiskFlag],
-    overall_sentiment: SentimentLabel,
+    overall_sentiment: SentimentLabel | None = None,
 ) -> tuple[CallOutcome, float, list[str]]:
     """
     Hybrid call outcome detection from transcript, risk flags, and sentiment.

@@ -1,313 +1,202 @@
-"""Stage 7: Structured call summarization (no gold labels required)."""
+"""Stage 7: Nepali call summarization (fine-tuned mBART-large-50)."""
 
 from __future__ import annotations
 
 import logging
 import re
+from pathlib import Path
 
 from call_analyzer.config import PipelineConfig
-from call_analyzer.models import RiskFlag, SentimentLabel, SpeakerTurn
+from call_analyzer.models import RiskFlag, SpeakerTurn
 
 logger = logging.getLogger(__name__)
 
 _summarizer_cache: dict[str, tuple] = {}
 
-PROBLEM_LABEL = "ग्राहकको समस्या"
-ACTION_LABEL = "एजेन्टको कार्य"
-RESOLUTION_LABEL = "समाधान"
+# Fine-tuned facebook/mbart-large-50 — notebooks/nepali-call-summarization-mbart50.ipynb
+DEFAULT_SUMMARIZATION_DIR = Path(__file__).resolve().parent.parent / "models" / "summarization_mbart_large_50"
+LANG = "ne_NP"
+MAX_SOURCE_LEN = 640
+EXTRA_ID_RE = re.compile(r"<extra_id_\d+>")
 
-_GREETINGS = {
-    "namaste", "hello", "hi", "good morning", "good afternoon", "good evening",
-    "thank you", "thanks", "dhanyabad", "dhanyabaad", "ok", "okay", "hmm",
-    "haan", "huss", "yes", "no", "sir", "maam", "madam",
-}
-
-_PROBLEM_CUES = (
-    "slow", "disconnect", "not working", "down", "outage", "late", "delay",
-    "bill", "payment", "recharge", "package", "internet", "wifi", "fiber",
-    "router", "onu", "password", "complaint", "problem", "issue", "cut",
-    "kaam gardaina", "kaam garena", "hudaina", "katyo", "dhilo", "bill",
-    "इन्टरनेट", "बिल", "ढिलो", "काम गर्दैन", "काटियो", "समस्या", "गुनासो",
-    "पैसा", "रिचार्ज", "प्याकेज", "रूटर", "पासवर्ड",
-)
-
-_ACTION_CUES = (
-    "check", "checking", "track", "reset", "restart", "reconnect", "hold",
-    "ticket", "recharge", "package", "update", "confirm", "status",
-    "jaanch", "herne", "reset", "टिकट", "जाँच", "रिसेट", "स्थिति",
-)
-
-_RESOLUTION_CUES = (
-    "solve", "solved", "fixed", "done", "within", "hour", "callback",
-    "follow up", "thik cha", "hal bhayo", "phono garne",
-    "समाधान", "ठिक छ", "घण्टा", "कल ब्याक", "फोन गर्ने",
-)
+# Set by the last successful summarize_conversation call.
+LAST_SUMMARY_SOURCE = ""
 
 
 def summarize_conversation(
     turns: list[SpeakerTurn],
     config: PipelineConfig,
-    overall_sentiment: SentimentLabel | None = None,
     risk_flags: list[RiskFlag] | None = None,
 ) -> str:
-    """Always return the 3-field Nepali call-summary format.
+    """Summarize the call with the fine-tuned mBART model."""
+    global LAST_SUMMARY_SOURCE
+    del risk_flags
+    transcript = _format_transcript(turns)
+    if len(transcript) < 8:
+        raise RuntimeError("No transcript text to summarize.")
+    summary = _abstractive_summary(transcript, config)
+    LAST_SUMMARY_SOURCE = "mbart"
+    logger.info("Using fine-tuned mBART-50 call summary (%d chars)", len(summary))
+    return summary
 
-    Gold summaries are not required. Fields are filled from diarized turns,
-    sentiment, risk flags, and (optionally) the seq2seq model if it produces
-    a parseable structured answer.
+
+def _abstractive_summary(transcript: str, config: PipelineConfig) -> str:
+    """Generate a Nepali call summary with fine-tuned mBART-large-50.
+
+    Training used a single line ``speaker_00: ... speaker_01: ...`` and
+    ``forced_bos_token_id`` = ``ne_NP``
+    (notebooks/nepali-call-summarization-mbart50.ipynb).
     """
-    meaningful = [t for t in turns if _usable_text(t.text)]
-    if not meaningful:
-        return _format_structured(
-            "कलमा स्पष्ट बोली पत्ता लागेन।",
-            "एजेन्टको कार्य रेकर्ड भएन।",
-            "समाधान पुष्टि गर्न सकिएन।",
-        )
-
-    extractive = _extractive_structured(meaningful, overall_sentiment, risk_flags or [])
-
-    transcript = _format_transcript(meaningful)
-    if len(transcript) >= 80:
-        try:
-            generated = _abstractive_structured(transcript, config)
-            if generated:
-                logger.info("Using model-structured summary")
-                return generated
-        except Exception as exc:
-            logger.warning("Abstractive structured summary failed (%s); using extractive fields", exc)
-
-    return extractive
-
-
-def _format_structured(problem: str, action: str, resolution: str) -> str:
-    return (
-        f"{PROBLEM_LABEL}: {_clean_field(problem)}\n\n"
-        f"{ACTION_LABEL}: {_clean_field(action)}\n\n"
-        f"{RESOLUTION_LABEL}: {_clean_field(resolution)}"
+    tokenizer, model, gen_kwargs = _get_summarizer(config)
+    text = transcript.strip()[:12000]
+    inputs = tokenizer(
+        text,
+        return_tensors="pt",
+        truncation=True,
+        max_length=MAX_SOURCE_LEN,
     )
-
-
-def _extractive_structured(
-    turns: list[SpeakerTurn],
-    overall_sentiment: SentimentLabel | None,
-    risk_flags: list[RiskFlag],
-) -> str:
-    agent_id, customer_id = _infer_roles(turns)
-    customer_turns = [t for t in turns if t.speaker_id == customer_id]
-    agent_turns = [t for t in turns if t.speaker_id == agent_id]
-
-    problem = _pick_field(
-        customer_turns,
-        cues=_PROBLEM_CUES,
-        prefer_negative=True,
-        fallback="ग्राहकले सेवा/जडान सम्बन्धी समस्या राखेको देखिन्छ।",
-    )
-    action = _pick_field(
-        agent_turns,
-        cues=_ACTION_CUES,
-        prefer_negative=False,
-        fallback="एजेन्टले ग्राहकको विवरण लिएर स्थिति जाँच गरे।",
-    )
-    resolution = _resolution_field(turns, overall_sentiment, risk_flags)
-    return _format_structured(problem, action, resolution)
-
-
-def _infer_roles(turns: list[SpeakerTurn]) -> tuple[str, str]:
-    """Guess agent vs customer without labels (greeting / brand cues)."""
-    agent_cues = (
-        "namaste", "wifi nepal", "wifinepal", "customer care", "hold",
-        "how can i", "help you", "welcome", "ivr",
-    )
-    scores: dict[str, float] = {}
-    for i, turn in enumerate(turns):
-        text = turn.text.lower()
-        scores.setdefault(turn.speaker_id, 0.0)
-        if i == 0:
-            scores[turn.speaker_id] += 0.4
-        if any(cue in text for cue in agent_cues):
-            scores[turn.speaker_id] += 2.0
-        if turn.speaker_id.endswith("00"):
-            scores[turn.speaker_id] += 0.2
-
-    speakers = list(dict.fromkeys(t.speaker_id for t in turns))
-    agent_id = max(scores, key=scores.get) if scores else (speakers[0] if speakers else "SPEAKER_00")
-    customer_id = next((s for s in speakers if s != agent_id), agent_id)
-    return agent_id, customer_id
-
-
-def _pick_field(
-    turns: list[SpeakerTurn],
-    cues: tuple[str, ...],
-    prefer_negative: bool,
-    fallback: str,
-) -> str:
-    scored: list[tuple[float, str]] = []
-    for turn in turns:
-        text = _clean_field(turn.text)
-        if not text or _is_greeting(text):
-            continue
-        score = min(len(text), 80) / 80.0
-        lower = text.lower()
-        if any(cue in lower for cue in cues):
-            score += 2.0
-        if prefer_negative and turn.sentiment == SentimentLabel.NEGATIVE:
-            score += 1.2
-        if turn.risks:
-            score += 0.8
-        if turn.duration >= 2.0:
-            score += 0.3
-        scored.append((score, text))
-
-    if not scored:
-        return fallback
-    scored.sort(key=lambda x: x[0], reverse=True)
-    return scored[0][1]
-
-
-def _resolution_field(
-    turns: list[SpeakerTurn],
-    overall_sentiment: SentimentLabel | None,
-    risk_flags: list[RiskFlag],
-) -> str:
-    closing = " ".join(_clean_field(t.text) for t in turns[-4:] if _usable_text(t.text))
-    lower = closing.lower()
-
-    if any(cue in lower for cue in ("callback", "call back", "follow up", "phono", "कल ब्याक")):
-        return "फॉलो-अप / कलब्याकको आश्वासन दिइएको छ।"
-    if any(cue in lower for cue in ("manager", "escalate", "supervisor", "गुनासो")):
-        return "कल एस्केलेट वा उच्च तहमा पठाइएको देखिन्छ।"
-    if any(cue in lower for cue in ("thank", "dhanyab", "thik cha", "solved", "fixed", "ठिक छ", "धन्यवाद")):
-        return "कलको अन्त्यमा समस्या समाधान वा ग्राहक सन्तुष्ट देखिन्छ।"
-    if any(cue in lower for cue in ("not working", "still", "hudaina", "unresolved", "काम गर्दैन")):
-        return "समस्या अझै समाधान नभएको देखिन्छ।"
-
-    categories = {f.category for f in risk_flags}
-    if "escalation" in categories:
-        return "जोखिम संकेतका आधारमा कल एस्केलेसनको सम्भावना छ।"
-    if "payment_dispute" in categories:
-        return "भुक्तानी/बिल विवाद बाँकी रहेको देखिन्छ।"
-    if overall_sentiment == SentimentLabel.NEGATIVE:
-        return "ग्राहकको स्वर नकारात्मक छ; समाधान पुष्टि भएको छैन।"
-    if overall_sentiment == SentimentLabel.POSITIVE:
-        return "कल सकारात्मक रूपमा टुंगिएको देखिन्छ।"
-    if closing:
-        return closing[:160]
-    return "समाधान स्पष्ट रूपमा उल्लेख भएन।"
-
-
-def _abstractive_structured(transcript: str, config: PipelineConfig) -> str | None:
-    """Ask the seq2seq model for the 3-field format; accept only a parseable answer."""
-    tokenizer, model = _get_summarizer(config)
-    prompt = (
-        "summarize: ग्राहक सेवा कललाई तलको ढाँचामा छोटो सारांश लेख्नुहोस्।\n"
-        f"{PROBLEM_LABEL}:\n{ACTION_LABEL}:\n{RESOLUTION_LABEL}:\n\n"
-        f"{transcript}"
-    )[:4000]
-    inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=512)
     inputs = {k: v.to(config.device) for k, v in inputs.items()}
+    ne_id = tokenizer.convert_tokens_to_ids(LANG)
+    if ne_id is not None and int(inputs["input_ids"][0, 0]) != int(ne_id):
+        import torch
+
+        prefix = torch.tensor([[int(ne_id)]], device=inputs["input_ids"].device)
+        inputs["input_ids"] = torch.cat([prefix, inputs["input_ids"]], dim=-1)[:, :MAX_SOURCE_LEN]
+        inputs["attention_mask"] = torch.cat(
+            [torch.ones_like(prefix), inputs["attention_mask"]],
+            dim=-1,
+        )[:, :MAX_SOURCE_LEN]
+
     import torch
 
     with torch.no_grad():
-        output_ids = model.generate(
-            **inputs,
-            max_new_tokens=max(config.summary_max_length, 96),
-            min_new_tokens=24,
-            do_sample=False,
-            no_repeat_ngram_size=3,
-        )
-    text = tokenizer.decode(output_ids[0], skip_special_tokens=True).strip()
-    parsed = _parse_structured(text)
-    if parsed:
-        return _format_structured(*parsed)
-    return None
+        output_ids = model.generate(**inputs, **gen_kwargs)
+    decoded = _clean_summary(tokenizer.decode(output_ids[0], skip_special_tokens=True))
+    if not decoded:
+        raise RuntimeError("Fine-tuned summarizer returned an empty summary.")
+    return decoded
 
 
-def _parse_structured(text: str) -> tuple[str, str, str] | None:
-    if not text or "<extra_id_" in text:
-        return None
-    problem = _extract_labeled(text, PROBLEM_LABEL)
-    action = _extract_labeled(text, ACTION_LABEL)
-    resolution = _extract_labeled(text, RESOLUTION_LABEL)
-    if problem and action and resolution:
-        if any(_looks_like_garbage(x) for x in (problem, action, resolution)):
-            return None
-        return problem, action, resolution
-    return None
-
-
-def _extract_labeled(text: str, label: str) -> str:
-    pattern = rf"{re.escape(label)}\s*[:：]\s*(.+?)(?=(?:{re.escape(PROBLEM_LABEL)}|{re.escape(ACTION_LABEL)}|{re.escape(RESOLUTION_LABEL)}|$))"
-    match = re.search(pattern, text, flags=re.DOTALL)
-    if not match:
-        return ""
-    return _clean_field(match.group(1))
+def _speaker_tag(speaker_id: str) -> str:
+    """Keep agent and customer labels. Numbered cluster ids stay speaker_00."""
+    label = (speaker_id or "").strip().lower()
+    if label.startswith("agent") or label.startswith("customer"):
+        return label
+    match = re.search(r"(\d+)\s*$", speaker_id or "")
+    if match:
+        return f"speaker_{int(match.group(1)):02d}"
+    cleaned = re.sub(r"\s+", "_", (speaker_id or "speaker_00").strip().lower())
+    return cleaned or "speaker_00"
 
 
 def _format_transcript(turns: list[SpeakerTurn]) -> str:
-    agent_id, customer_id = _infer_roles(turns)
-    lines = []
+    """One line: ``agent: ... customer: ...`` after role labels, else speaker_00."""
+    parts = []
     for turn in turns:
-        if not _usable_text(turn.text):
+        text = re.sub(r"\s+", " ", (turn.text or "").replace("\n", " ")).strip()
+        if len(text) < 2:
             continue
-        if turn.speaker_id == agent_id:
-            role = "एजेन्ट"
-        elif turn.speaker_id == customer_id:
-            role = "ग्राहक"
-        else:
-            role = turn.speaker_id
-        lines.append(f"{role}: {_clean_field(turn.text)}")
-    return "\n".join(lines)
+        parts.append(f"{_speaker_tag(turn.speaker_id)}: {text}")
+    return " ".join(parts)
 
 
-def _usable_text(text: str) -> bool:
-    cleaned = _clean_field(text)
-    if len(cleaned) < 8:
-        return False
-    if _looks_like_garbage(cleaned):
-        return False
-    letters = sum(ch.isalpha() or ("\u0900" <= ch <= "\u097F") for ch in cleaned)
-    return letters >= 4
-
-
-def _is_greeting(text: str) -> bool:
-    lower = text.lower().strip()
-    if lower in _GREETINGS:
-        return True
-    tokens = re.split(r"\s+", lower)
-    return len(tokens) <= 4 and all(tok.strip(".,!") in _GREETINGS for tok in tokens)
-
-
-def _looks_like_garbage(text: str) -> bool:
-    if "<extra_id_" in text:
-        return True
-    words = re.findall(r"\S+", text)
-    if len(words) >= 6:
-        unique = len(set(w.lower() for w in words))
-        if unique / len(words) < 0.35:
-            return True
-    digit_ratio = sum(ch.isdigit() for ch in text) / max(len(text), 1)
-    return digit_ratio > 0.55
-
-
-def _clean_field(text: str) -> str:
-    text = re.sub(r"\s+", " ", (text or "").replace("\n", " ")).strip(" -:।")
-    if len(text) > 180:
-        text = text[:177].rstrip() + "…"
-    return text
+def _clean_summary(text: str) -> str:
+    text = EXTRA_ID_RE.sub("", text or "")
+    text = re.sub(r"\s+", " ", text.strip())
+    text = re.sub(r"(\S{2,40})(?:\s+\1){2,}", r"\1", text)
+    return text.strip()
 
 
 def _get_summarizer(config: PipelineConfig):
+    """Load fine-tuned mBART-large-50 call summarizer (or configured path)."""
     from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
     model_info = config.get_model("summarization")
-    key = model_info.path
+    explicit = getattr(config, "summarization_model", None)
+    key = explicit or model_info.path or str(DEFAULT_SUMMARIZATION_DIR)
+    path = Path(key)
+    if not path.is_absolute() and not path.exists():
+        root = Path(__file__).resolve().parent.parent
+        cand = (root / key).resolve()
+        if cand.exists():
+            key = str(cand)
+            path = cand
+
     if key in _summarizer_cache:
         return _summarizer_cache[key]
 
     logger.info("Loading summarization model [%s]: %s", model_info.source, key)
-    tokenizer = AutoTokenizer.from_pretrained(key)
-    model = AutoModelForSeq2SeqLM.from_pretrained(key)
-    model.to(config.device)
+
+    tokenizer = AutoTokenizer.from_pretrained(key, src_lang=LANG, tgt_lang=LANG)
+    try:
+        tokenizer.src_lang = LANG
+        tokenizer.tgt_lang = LANG
+    except Exception:
+        pass
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+    ne_id = tokenizer.convert_tokens_to_ids(LANG)
+
+    import torch
+
+    # Checkpoint is fp16. CUDA keeps fp16. CPU needs fp32 to run, loaded
+    # in place so the fp16 and fp32 copies are not both committed at once.
+    on_cuda = str(config.device).startswith("cuda")
+    dtype = torch.float16 if on_cuda else torch.float32
+    load_kw = {"low_cpu_mem_usage": True}
+    try:
+        model = AutoModelForSeq2SeqLM.from_pretrained(key, dtype=dtype, **load_kw)
+    except TypeError:
+        try:
+            model = AutoModelForSeq2SeqLM.from_pretrained(key, torch_dtype=dtype, **load_kw)
+        except TypeError:
+            model = AutoModelForSeq2SeqLM.from_pretrained(key, **load_kw)
+
+    model.config.use_cache = True
+    if on_cuda:
+        model.to(config.device)
     model.eval()
-    _summarizer_cache[key] = (tokenizer, model)
-    return tokenizer, model
+
+    gen_cfg = getattr(model, "generation_config", None)
+    forced_bos = ne_id
+    max_new = int(getattr(config, "summary_max_length", 136) or 136)
+    min_new = int(getattr(config, "summary_min_length", 33) or 33)
+    num_beams = 4
+    no_repeat = 4
+    length_penalty = 1.0
+    if gen_cfg is not None:
+        if getattr(gen_cfg, "forced_bos_token_id", None) is not None:
+            forced_bos = int(gen_cfg.forced_bos_token_id)
+        if getattr(gen_cfg, "max_new_tokens", None):
+            max_new = int(gen_cfg.max_new_tokens)
+        if getattr(gen_cfg, "min_new_tokens", None):
+            min_new = int(gen_cfg.min_new_tokens)
+        if getattr(gen_cfg, "num_beams", None):
+            num_beams = int(gen_cfg.num_beams)
+        if getattr(gen_cfg, "no_repeat_ngram_size", None):
+            no_repeat = int(gen_cfg.no_repeat_ngram_size)
+        if getattr(gen_cfg, "length_penalty", None) is not None:
+            length_penalty = float(gen_cfg.length_penalty)
+        # max_length and max_new_tokens together make transformers warn and ignore one
+        gen_cfg.max_length = None
+    if not on_cuda:
+        # Beam 4 on mBART-large commits several copies of the decoder state.
+        num_beams = min(num_beams, 2)
+
+    if forced_bos is None or forced_bos == getattr(tokenizer, "unk_token_id", None):
+        forced_bos = ne_id
+
+    gen_kwargs = {
+        "num_beams": num_beams,
+        "max_new_tokens": max_new,
+        "min_new_tokens": min_new,
+        "no_repeat_ngram_size": no_repeat,
+        "length_penalty": length_penalty,
+        "early_stopping": True,
+        "forced_bos_token_id": int(forced_bos),
+        "use_cache": True,
+    }
+
+    bundle = (tokenizer, model, gen_kwargs)
+    _summarizer_cache[key] = bundle
+    return bundle

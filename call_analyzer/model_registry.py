@@ -144,11 +144,15 @@ def resolve_slot(slot: ModelSlot, require_finetuned: bool = False) -> ResolvedMo
 
 
 def _has_artifacts(slot_name: str, path: Path) -> bool:
+    if path.is_file():
+        return path.exists()
     if not path.is_dir():
         return False
     if slot_name == "diarization":
         return (path / "config.yaml").is_file() and (path / "segmentation-finetuned.ckpt").is_file()
     if slot_name == "transcription":
+        if path.is_file() and path.suffix == ".nemo":
+            return True
         return any(path.glob("*.nemo")) or (
             (path / "config.json").is_file()
             and any(
@@ -161,6 +165,13 @@ def _has_artifacts(slot_name: str, path: Path) -> bool:
                 )
             )
         )
+    if slot_name == "sentiment":
+        ae = path / "aspect_extraction"
+        asc = path / "aspect_sentiment_classification"
+        if (ae / "config.json").is_file() and (asc / "config.json").is_file():
+            return any((ae / n).is_file() for n in ("model.safetensors", "pytorch_model.bin")) and any(
+                (asc / n).is_file() for n in ("model.safetensors", "pytorch_model.bin")
+            )
     markers = _ARTIFACT_MARKERS.get(slot_name, ("config.json",))
     if not any((path / marker).is_file() for marker in markers):
         return False
@@ -171,6 +182,7 @@ def _has_artifacts(slot_name: str, path: Path) -> bool:
         "tf_model.h5",
         "adapter_model.safetensors",
         "adapter_model.bin",
+        "segmentation-finetuned.ckpt",
     )
     return any((path / name).is_file() for name in weight_names)
 
@@ -206,10 +218,10 @@ def load_model_registry(config_path: Path | None = None) -> ModelRegistry:
 def _default_registry(path: Path) -> ModelRegistry:
     defaults = {
         "diarization": ("pyannote/speaker-diarization-community-1", "Speaker diarization"),
-        "transcription": ("ai4bharat/indic-conformer-600m-multilingual", "IndicConformer ASR (Nepali)"),
+        "transcription": ("bodhan-ai/indic-transcribe-core", "Bodhan Indic-Transcribe-core Nepali"),
         "sentiment": ("nlptown/bert-base-multilingual-uncased-sentiment", "Sentiment"),
-        "risk": ("facebook/bart-large-mnli", "Risk detection"),
-        "summarization": ("facebook/bart-large-cnn", "Summarization"),
+        "risk": ("gemini-2.5-flash", "Gemini LLM whole-call risk"),
+        "summarization": ("facebook/mbart-large-50", "mBART-large-50 Nepali call summarization"),
     }
     slots = {
         name: ModelSlot(name=name, description=desc, finetuned_path=None, baseline=baseline)

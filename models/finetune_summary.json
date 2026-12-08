@@ -1,8 +1,0 @@
-{
-  "diarization": "./models/diarization",
-  "transcription": "./models/transcription/whisper-finetuned",
-  "indicconformer": null,
-  "sentiment": "./models/sentiment",
-  "risk": null,
-  "summarization": "./models/summarization"
-}

@@ -231,98 +231,6 @@ def finetune_sentiment() -> str | None:
     return "./models/sentiment"
 
 
-def finetune_risk() -> str | None:
-    import numpy as np
-    import yaml
-    from datasets import Dataset
-    from sklearn.metrics import f1_score
-    from transformers import AutoModelForSequenceClassification, AutoTokenizer, Trainer, TrainingArguments
-
-    from notebooks._finetune_utils import iter_labeled_segments, project_paths, risk_multihot, split_by_uri
-
-    BASE_MODEL = "distilbert-base-multilingual-cased"
-    OUTPUT_DIR = ROOT / "models" / "risk"
-
-    rules = yaml.safe_load((ROOT / "config" / "risk_rules.yaml").read_text(encoding="utf-8"))
-    categories = sorted(rules.get("categories", {}).keys())
-
-    paths = project_paths()
-    records = iter_labeled_segments(paths["audio_dir"], paths["json_dir"])
-    train_recs, val_recs, _ = split_by_uri(records)
-
-    def to_multihot(recs):
-        labels = []
-        for r in recs:
-            hot = risk_multihot(r.text, rules["categories"])
-            labels.append([hot.get(c, 0) for c in categories])
-        return {"text": [r.text for r in recs], "labels": labels}
-
-    train_ds = Dataset.from_dict(to_multihot(train_recs))
-    val_ds = Dataset.from_dict(to_multihot(val_recs))
-
-    tokenizer = AutoTokenizer.from_pretrained(BASE_MODEL)
-    model = AutoModelForSequenceClassification.from_pretrained(
-        BASE_MODEL, num_labels=len(categories), problem_type="multi_label_classification",
-    )
-
-    def tok(batch):
-        enc = tokenizer(batch["text"], truncation=True, max_length=256)
-        enc["labels"] = [[float(x) for x in row] for row in batch["labels"]]
-        return enc
-
-    train_t = train_ds.map(tok, batched=True, remove_columns=["text"])
-    val_t = val_ds.map(tok, batched=True, remove_columns=["text"])
-
-    import torch
-
-    class MultiLabelCollator:
-        def __call__(self, features):
-            labels = torch.tensor([f["labels"] for f in features], dtype=torch.float32)
-            max_len = max(len(f["input_ids"]) for f in features)
-            input_ids, attention_mask = [], []
-            for f in features:
-                pad = max_len - len(f["input_ids"])
-                input_ids.append(f["input_ids"] + [tokenizer.pad_token_id] * pad)
-                attention_mask.append(f["attention_mask"] + [0] * pad)
-            return {
-                "input_ids": torch.tensor(input_ids),
-                "attention_mask": torch.tensor(attention_mask),
-                "labels": labels,
-            }
-
-    collator = MultiLabelCollator()
-
-    def metrics(eval_pred):
-        logits, labels = eval_pred
-        preds = (1 / (1 + np.exp(-logits)) >= 0.5).astype(int)
-        return {"macro_f1": f1_score(labels, preds, average="macro", zero_division=0)}
-
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    args = TrainingArguments(
-        output_dir=str(OUTPUT_DIR / "checkpoints"),
-        per_device_train_batch_size=8,
-        learning_rate=2e-5,
-        num_train_epochs=3,
-        eval_strategy="epoch",
-        save_strategy="epoch",
-        load_best_model_at_end=True,
-        metric_for_best_model="macro_f1",
-        report_to="none",
-        save_total_limit=1,
-    )
-    trainer = Trainer(
-        model=model, args=args, train_dataset=train_t, eval_dataset=val_t,
-        processing_class=tokenizer, compute_metrics=metrics, data_collator=collator,
-    )
-    logger.info("Risk fine-tuning: %d categories, %d train / %d val", len(categories), len(train_t), len(val_t))
-    trainer.train()
-    trainer.save_model(OUTPUT_DIR)
-    tokenizer.save_pretrained(OUTPUT_DIR)
-    (OUTPUT_DIR / "risk_categories.json").write_text(json.dumps(categories), encoding="utf-8")
-    logger.info("Risk saved -> %s", OUTPUT_DIR)
-    return "./models/risk"
-
-
 def finetune_summarization() -> str | None:
     import random
     from datasets import Dataset
@@ -400,7 +308,6 @@ def main():
         ("transcription", finetune_whisper),
         ("indicconformer", finetune_indicconformer),
         ("sentiment", finetune_sentiment),
-        ("risk", finetune_risk),
         ("summarization", finetune_summarization),
     ]
 
@@ -422,8 +329,6 @@ def main():
         yaml_updates["transcription"] = results["transcription"]
     if results.get("sentiment"):
         yaml_updates["sentiment"] = results["sentiment"]
-    if results.get("risk"):
-        yaml_updates["risk"] = results["risk"]
     if results.get("summarization"):
         yaml_updates["summarization"] = results["summarization"]
 
